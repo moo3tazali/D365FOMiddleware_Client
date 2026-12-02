@@ -13,26 +13,31 @@ import { Badge } from '@/components/ui/badge';
 import { useParsedPagination } from '@/hooks/use-parsed-pagination';
 import type { PaginationRes } from '@/interfaces/api-res';
 import { formatExcelLineList } from '@/lib/dfo-skip-errors';
+import { describeBatchRecord, uploadFileRows } from '@/lib/batch-record-label';
 
 const MAX_SOURCE_IDS_VISIBLE = 8;
+/** Long enough for a message that lists the differing file rows and values */
+const MAX_MESSAGE_LENGTH = 240;
+
+interface ErrorGroupAccumulator {
+  property: string;
+  message: string;
+  sourceIds: Set<string>;
+  excelLineNumbers: Set<number>;
+  recordLabels: Map<string, string>;
+  recordFileRows: Map<string, string[]>;
+}
 
 /**
  * Groups raw batch errors by (property, message) so each unique error appears once
  * with all affected source record IDs. Eliminates repetition when the same error
- * appears for many sources.
+ * appears for many sources. Each source ID also gets a readable label (invoice,
+ * customer, amount, reference) when its line carries that data.
  */
 export function groupErrorsByMessage(
   items: TDataBatchError[],
 ): GroupedByMessageError[] {
-  const map = new Map<
-    string,
-    {
-      property: string;
-      message: string;
-      sourceIds: Set<string>;
-      excelLineNumbers: Set<number>;
-    }
-  >();
+  const map = new Map<string, ErrorGroupAccumulator>();
 
   for (const item of items) {
     const skip = toSkipErrorGroup(item);
@@ -49,6 +54,8 @@ export function groupErrorsByMessage(
           message: skip.message,
           sourceIds: new Set(skip.sourceRecordIds),
           excelLineNumbers: new Set(excelLineNumbers),
+          recordLabels: new Map(),
+          recordFileRows: new Map(),
         });
       }
       continue;
@@ -63,27 +70,40 @@ export function groupErrorsByMessage(
           }));
 
     const sourceIds = item.sourceRecordIds ?? [];
+    const label = describeBatchRecord(item.enhancedData);
+    const fileRows = uploadFileRows(item.enhancedData);
     for (const e of errors) {
       const key = `${e.property}\n${e.message}`;
       const existing = map.get(key);
-      if (existing) {
-        sourceIds.forEach((id) => existing.sourceIds.add(id));
-      } else {
-        map.set(key, {
-          property: e.property,
-          message: e.message,
-          sourceIds: new Set(sourceIds),
-          excelLineNumbers: new Set(),
-        });
-      }
+      const entry: ErrorGroupAccumulator = existing ?? {
+        property: e.property,
+        message: e.message,
+        sourceIds: new Set(),
+        excelLineNumbers: new Set(),
+        recordLabels: new Map(),
+        recordFileRows: new Map(),
+      };
+      sourceIds.forEach((id) => {
+        if (fileRows.length > 0) entry.recordFileRows.set(id, fileRows);
+        entry.sourceIds.add(id);
+        if (label && !entry.recordLabels.has(id)) {
+          entry.recordLabels.set(id, label);
+        }
+      });
+      if (!existing) map.set(key, entry);
     }
   }
 
   return Array.from(map.values()).map((v) => ({
     property: v.property,
     message: v.message,
-    sourceRecordIds: Array.from(v.sourceIds).sort(
-      (a, b) => Number(a) - Number(b) || a.localeCompare(b),
+    sourceRecordIds: Array.from(v.sourceIds).sort((a, b) =>
+      // By uploaded file row when known, otherwise by source ID
+      (v.recordFileRows.get(a)?.[0] ?? a).localeCompare(
+        v.recordFileRows.get(b)?.[0] ?? b,
+        undefined,
+        { numeric: true },
+      ),
     ),
     ...(v.excelLineNumbers.size > 0
       ? {
@@ -91,6 +111,12 @@ export function groupErrorsByMessage(
             (left, right) => left - right,
           ),
         }
+      : {}),
+    ...(v.recordLabels.size > 0
+      ? { recordLabels: Object.fromEntries(v.recordLabels) }
+      : {}),
+    ...(v.recordFileRows.size > 0
+      ? { recordFileRows: Object.fromEntries(v.recordFileRows) }
       : {}),
   }));
 }
@@ -129,9 +155,9 @@ function ErrorCell({
   excelLineNumbers?: number[];
 }) {
   const [expanded, setExpanded] = useState(false);
-  const isLong = message.length > 120;
+  const isLong = message.length > MAX_MESSAGE_LENGTH;
   const displayMessage =
-    isLong && !expanded ? `${message.slice(0, 120)}…` : message;
+    isLong && !expanded ? `${message.slice(0, MAX_MESSAGE_LENGTH)}…` : message;
   const excelLines = formatExcelLineList(excelLineNumbers ?? []);
 
   return (
@@ -169,8 +195,12 @@ function ErrorCell({
 
 function AffectedSourcesCell({
   sourceRecordIds,
+  recordLabels,
+  recordFileRows,
 }: {
   sourceRecordIds: string[];
+  recordLabels?: Record<string, string>;
+  recordFileRows?: Record<string, string[]>;
 }) {
   const [showAll, setShowAll] = useState(false);
   const total = sourceRecordIds.length;
@@ -180,12 +210,33 @@ function AffectedSourcesCell({
   const hasMore = total > MAX_SOURCE_IDS_VISIBLE;
 
   return (
-    <div className='flex flex-wrap items-center gap-1.5'>
-      {visible.map((id) => (
-        <Badge key={id} variant='outline' color='primary' size='small'>
-          {id}
-        </Badge>
-      ))}
+    <div className='flex flex-col items-start gap-1.5'>
+      {visible.map((id) => {
+        const label = recordLabels?.[id];
+        const rows = recordFileRows?.[id];
+        return (
+          <div key={id} className='flex max-w-full items-start gap-2'>
+            <Badge
+              variant='outline'
+              color='primary'
+              size='small'
+              className='shrink-0'
+            >
+              {rows
+                ? `File ${rows.length === 1 ? 'row' : 'rows'} ${rows.join(', ')}`
+                : id}
+            </Badge>
+            {label && (
+              <span
+                className='text-xs text-foreground break-all leading-snug'
+                title={label}
+              >
+                {label}
+              </span>
+            )}
+          </div>
+        );
+      })}
       {hasMore && !showAll && (
         <button
           type='button'
@@ -205,7 +256,7 @@ function AffectedSourcesCell({
         </button>
       )}
       <span className='text-xs text-muted-foreground ml-1'>
-        ({total} {total === 1 ? 'source' : 'sources'})
+        ({total} {total === 1 ? 'record' : 'records'})
       </span>
     </div>
   );
@@ -227,9 +278,13 @@ const columns: ColumnDef<GroupedByMessageError>[] = [
   {
     id: 'affectedSources',
     accessorKey: 'sourceRecordIds',
-    header: 'Affected UniqueIds / source IDs',
+    header: 'Affected records',
     cell: ({ row }) => (
-      <AffectedSourcesCell sourceRecordIds={row.original.sourceRecordIds} />
+      <AffectedSourcesCell
+        sourceRecordIds={row.original.sourceRecordIds}
+        recordLabels={row.original.recordLabels}
+        recordFileRows={row.original.recordFileRows}
+      />
     ),
   },
 ];

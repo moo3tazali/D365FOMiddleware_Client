@@ -194,6 +194,8 @@ export const API_ROUTES = {
         '/DataMigration/Cash/CashIn-Yard-Invoice-Jobs/:jobId/submit',
       CASH_IN_YARD_INVOICE_JOB_LINES:
         '/DataMigration/Cash/CashIn-Yard-Invoice-Jobs/:jobId/invoices',
+      CASH_IN_YARD_INVOICE_BATCH_LINES:
+        '/DataMigration/Cash/CashIn-Yard-Invoice-Batches/:batchId/invoices',
       CASH_IN_MAS_REVENUE_TEMPLATE:
         '/DataMigration/Cash/CashIn-MAS-Revenue-Template',
       CASH_IN_MAS_REVENUE_GUIDE: '/DataMigration/Cash/CashIn-MAS-Revenue-Guide',

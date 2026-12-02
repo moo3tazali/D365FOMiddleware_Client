@@ -55,4 +55,8 @@ export interface GroupedByMessageError {
   message: string;
   sourceRecordIds: string[];
   excelLineNumbers?: number[];
+  /** Readable summary per source ID (invoice, customer, amount, reference) */
+  recordLabels?: Record<string, string>;
+  /** Rows of the uploaded file per source ID, when the upload recorded them */
+  recordFileRows?: Record<string, string[]>;
 }

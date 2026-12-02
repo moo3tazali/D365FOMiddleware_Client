@@ -12,6 +12,7 @@ import { ROUTES } from '@/router';
 import { BatchDFOStatus } from '@/routes/dashboard/accounts-receivable/batch/-components/batch-dfo-status';
 import { BatchResultAlert } from '@/components/batch-result-alert';
 import { cn } from '@/lib/utils';
+import { SettlementProposal } from './settlement-proposal';
 
 export const BatchResult = () => {
   const [batch] = useBatchQueryData();
@@ -53,6 +54,8 @@ export const BatchResult = () => {
           errorsRoute={ROUTES.DASHBOARD.CASH_IN.BATCH.ERRORS}
         />
       )}
+
+      {batch && <SettlementProposal batch={batch} />}
     </div>
   );
 };

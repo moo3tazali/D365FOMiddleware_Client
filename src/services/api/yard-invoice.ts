@@ -122,6 +122,46 @@ export interface YardInvoiceLine {
   errors: string[];
   warnings: string[];
   outcome: string;
+  /** ShipLink only: how the receipts are applied to the invoice. */
+  settlement?: YardSettlementProposal | null;
+}
+
+/** Proposed settlement of one invoice. Amounts are decimal text. */
+export interface YardSettlementProposal {
+  kind: 'EXACT' | 'PARTIAL' | 'OVERPAYMENT';
+  paymentCurrency: string;
+  paymentTotal: string;
+  invoiceCurrency: string;
+  openBalance: string;
+  paymentInInvoiceCurrency: string;
+  applied: string;
+  invoiceRemaining: string;
+  receiptExcess: string;
+  rate: {
+    crossRate: string;
+    paymentToAccounting: string;
+    invoiceToAccounting: string;
+    accountingCurrency: string;
+    rateType: string;
+    effectiveDate: string;
+    sources: string[];
+  } | null;
+  /** Realized exchange difference D365 records on the applied portion. */
+  accounting: {
+    accountingCurrency: string;
+    appliedAtPaymentRate: string;
+    appliedAtBookedRate: string;
+    bookedRate: string;
+    realizedFx: string;
+    direction: 'GAIN' | 'LOSS' | 'NONE';
+  } | null;
+  allocations: {
+    paymentReference: string;
+    amount: string;
+    inInvoiceCurrency: string;
+    applied: string;
+    excess: string;
+  }[];
 }
 
 export interface YardInvoiceLinesPage {
@@ -186,6 +226,21 @@ class YardInvoiceApi {
       API_ROUTES.DATA_MIGRATION.CASH.CASH_IN_YARD_INVOICE_JOB_LINES,
       {
         params: { jobId },
+        query: { page, pageSize },
+      },
+    );
+  }
+
+  /** Reviewed invoices of the upload behind a Cash In batch (404 when the batch has none). */
+  public getLinesByBatch(
+    batchId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<YardInvoiceLinesPage> {
+    return sync.fetch<YardInvoiceLinesPage>(
+      API_ROUTES.DATA_MIGRATION.CASH.CASH_IN_YARD_INVOICE_BATCH_LINES,
+      {
+        params: { batchId },
         query: { page, pageSize },
       },
     );
