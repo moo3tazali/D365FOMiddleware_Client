@@ -1,7 +1,5 @@
-import type {
-  MasRevenueReview,
-  MasRevenueRowIssue,
-} from '@/services/api/mas-revenue';
+import type { ErrorRes } from '@/interfaces/api-res';
+import type { MasRevenueReview } from '@/services/api/mas-revenue';
 
 /** Client-generated key for one submit attempt. A repeated attempt reuses it. */
 export function newIdempotencyKey(): string {
@@ -14,42 +12,56 @@ export function newIdempotencyKey(): string {
   return `mas-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** Quotes a CSV cell and neutralizes spreadsheet formulas. */
-export function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? '' : String(value);
-  const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
-  return `"${safe.replace(/"/g, '""')}"`;
+/** The counts of an upload that created no batch, for the standard result cards. */
+export function masResultCounts(review: MasRevenueReview | null) {
+  const summary = review?.summary;
+  if (!review || !summary) return null;
+  return {
+    totalUploadedCount: summary.scannedDataRows,
+    totalFormattedCount: summary.accounting.accepted,
+    successCount: review.uploadValid ? review.receiptCount : 0,
+    errorCount: summary.accounting.rejected,
+  };
 }
 
 /**
- * Error report for the review: one row per issue, with sheet, row, column, the value
- * as read from the file, and the correction message. A UTF-8 byte-order mark keeps
- * Arabic text readable when the file is opened in Excel.
+ * Why the workbook did not become a batch, in the shape of the standard upload
+ * validation errors: one entry per file row and column. Null while there is
+ * nothing to report.
  */
-export function issuesToCsv(issues: MasRevenueRowIssue[]): string {
-  const header = ['Sheet', 'Row', 'Column', 'Value', 'Problem'];
-  const rows = issues.map((issue) =>
-    [
-      csvCell(issue.sourceSheet),
-      csvCell(issue.sourceRow),
-      csvCell(issue.column),
-      csvCell(issue.originalValue),
-      csvCell(issue.message),
-    ].join(','),
-  );
-  const bom = String.fromCharCode(0xfeff);
-  return `${bom}${[header.map((h) => csvCell(h)).join(','), ...rows].join('\r\n')}\r\n`;
-}
+export function masUploadError(
+  review: MasRevenueReview | null,
+  requestError: string | null,
+): ErrorRes | null {
+  const issues = review?.summary?.issues ?? [];
+  const validationErrors: Record<string, string[]> = {};
+  const add = (location: string, message: string) => {
+    validationErrors[location] = [
+      ...(validationErrors[location] ?? []),
+      message,
+    ];
+  };
 
-/** Totals per currency as display rows. Money is text from the server, never a float sum. */
-export function totalsRows(review: MasRevenueReview | null) {
-  const totals = review?.summary?.totalsByCurrency ?? {};
-  return Object.entries(totals).map(([currency, amounts]) => ({
-    currency,
-    value: amounts.value,
-    vat: amounts.vat,
-    total: amounts.total,
-  }));
+  if (requestError) add('Upload', requestError);
+  for (const issue of issues) {
+    const column = issue.column ? ` · ${issue.column}` : '';
+    add(`${issue.sourceSheet} row ${issue.sourceRow}${column}`, issue.message);
+  }
+  if (review && !review.uploadValid && issues.length === 0 && !requestError) {
+    add('Upload', 'The file has no receipts.');
+  }
+  if (Object.keys(validationErrors).length === 0) return null;
+
+  const total = review?.summary?.issueCount ?? 0;
+  const shown =
+    total > issues.length
+      ? ` Only the first ${issues.length} of ${total} are listed.`
+      : '';
+  return {
+    code: 400,
+    message: `The file was not uploaded.${shown}`,
+    validationErrors,
+  };
 }
 
 /**

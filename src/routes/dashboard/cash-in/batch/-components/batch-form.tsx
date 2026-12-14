@@ -157,6 +157,24 @@ export const BatchForm = () => {
                 </div>
               )}
 
+              {isMas && (
+                <div className='flex items-center justify-between gap-3 pt-1'>
+                  <p className='text-xs text-muted-foreground'>
+                    One row per receipt. A negative row is a credit note with
+                    the invoice number it reverses.
+                  </p>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={targetContext?.mas.busy != null}
+                    onClick={() => targetContext?.mas.download('template')}
+                  >
+                    Download Upload Template
+                  </Button>
+                </div>
+              )}
+
               <FormMessage />
             </FormItem>
           )}

@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import type {
-  MasRevenueReview,
-  MasRevenueRowIssue,
-} from '@/services/api/mas-revenue';
+import type { MasRevenueReview } from '@/services/api/mas-revenue';
 
 import {
-  csvCell,
-  issuesToCsv,
+  masResultCounts,
+  masUploadError,
   messageOfError,
   newIdempotencyKey,
-  totalsRows,
 } from './mas-revenue-view-model';
 
 function review(overrides: Partial<MasRevenueReview> = {}): MasRevenueReview {
@@ -35,38 +31,6 @@ function review(overrides: Partial<MasRevenueReview> = {}): MasRevenueReview {
   };
 }
 
-describe('issuesToCsv', () => {
-  const issues: MasRevenueRowIssue[] = [
-    {
-      sourceSheet: 'Row Data',
-      sourceRow: 4,
-      column: 'Total',
-      originalValue: '=1+1',
-      message: 'total must equal value + VAT; a "quoted" detail',
-    },
-  ];
-
-  it('starts with a byte-order mark so Excel reads Arabic text correctly', () => {
-    expect(issuesToCsv(issues).charCodeAt(0)).toBe(0xfeff);
-  });
-
-  it('writes a header and one row per issue, with quotes escaped', () => {
-    const lines = issuesToCsv(issues).slice(1).split('\r\n').filter(Boolean);
-    expect(lines[0]).toBe('"Sheet","Row","Column","Value","Problem"');
-    expect(lines[1]).toBe(
-      '"Row Data","4","Total","\'=1+1","total must equal value + VAT; a ""quoted"" detail"',
-    );
-  });
-
-  it('neutralizes a value that a spreadsheet would read as a formula', () => {
-    expect(csvCell('=SUM(A1)')).toBe('"\'=SUM(A1)"');
-    expect(csvCell('+1')).toBe('"\'+1"');
-    expect(csvCell('-1')).toBe('"\'-1"');
-    expect(csvCell('@x')).toBe('"\'@x"');
-    expect(csvCell('plain')).toBe('"plain"');
-  });
-});
-
 describe('newIdempotencyKey', () => {
   it('returns a distinct, non-empty key for each submit attempt', () => {
     const first = newIdempotencyKey();
@@ -76,32 +40,77 @@ describe('newIdempotencyKey', () => {
   });
 });
 
-describe('totalsRows', () => {
-  it('returns the server totals as text, one row per currency', () => {
-    const rows = totalsRows(
-      review({
-        summary: {
-          sourceSheet: 'Row Data',
-          headerRow: 1,
-          scannedDataRows: 3,
-          nonTransactionRows: { blank: 0, zeroPlaceholder: 0, cancelled: 0 },
-          accounting: { transactionRowsRead: 3, accepted: 3, rejected: 0 },
-          totalsByCurrency: {
-            EGP: { value: '4800.00', vat: '672.00', total: '5472.00' },
-          },
-          journalGroups: [],
-          issueCount: 0,
-          issues: [],
-        },
-      }),
-    );
-    expect(rows).toEqual([
-      { currency: 'EGP', value: '4800.00', vat: '672.00', total: '5472.00' },
-    ]);
+const summary = {
+  sourceSheet: 'Receipts',
+  headerRow: 4,
+  scannedDataRows: 686,
+  nonTransactionRows: { blank: 0, zeroPlaceholder: 0, cancelled: 0 },
+  accounting: { transactionRowsRead: 686, accepted: 685, rejected: 1 },
+  totalsByCurrency: {},
+  journalGroups: [],
+  issueCount: 2,
+  issues: [
+    {
+      sourceSheet: 'Receipts',
+      sourceRow: 688,
+      column: 'Total',
+      originalValue: '0',
+      message: 'total must not be zero',
+    },
+    {
+      sourceSheet: 'Receipts',
+      sourceRow: 688,
+      column: 'Total',
+      originalValue: '0',
+      message: 'Value + VAT differs from Total',
+    },
+  ],
+};
+
+describe('masUploadError', () => {
+  it('lists each row issue under its sheet, row and column', () => {
+    expect(
+      masUploadError(review({ uploadValid: false, summary }), null),
+    ).toMatchObject({
+      message: 'The file was not uploaded.',
+      validationErrors: {
+        'Receipts row 688 · Total': [
+          'total must not be zero',
+          'Value + VAT differs from Total',
+        ],
+      },
+    });
   });
 
-  it('returns no rows when there is no summary', () => {
-    expect(totalsRows(null)).toEqual([]);
+  it('says when the server listed only some of the issues', () => {
+    const error = masUploadError(
+      review({ uploadValid: false, summary: { ...summary, issueCount: 900 } }),
+      null,
+    );
+    expect(error?.message).toContain('Only the first 2 of 900 are listed.');
+  });
+
+  it('shows a refusal from the server, such as an already uploaded receipt', () => {
+    expect(
+      masUploadError(review(), 'Receipt(s) already submitted')
+        ?.validationErrors,
+    ).toEqual({ Upload: ['Receipt(s) already submitted'] });
+  });
+
+  it('reports nothing for a valid upload', () => {
+    expect(masUploadError(review(), null)).toBeNull();
+    expect(masUploadError(null, null)).toBeNull();
+  });
+});
+
+describe('masResultCounts', () => {
+  it('gives the standard cards no success for a refused file', () => {
+    expect(masResultCounts(review({ uploadValid: false, summary }))).toEqual({
+      totalUploadedCount: 686,
+      totalFormattedCount: 685,
+      successCount: 0,
+      errorCount: 1,
+    });
   });
 });
 

@@ -9,26 +9,21 @@ import { API_ROUTES } from '@/services/core/api-routes';
 import { sync } from '@/services/core/sync';
 import {
   masRevenueApi,
-  type MasRevenueLinesPage,
   type MasRevenueReview,
 } from '@/services/api/mas-revenue';
 import { ROUTES } from '@/router';
 
 import { useBatchQueryData } from '../../-hooks/use-batch-query-data';
 import {
-  issuesToCsv,
   messageOfError as messageOf,
   newIdempotencyKey,
 } from './mas-revenue-view-model';
-
-export const MAS_LINES_PAGE_SIZE = 50;
 
 export type MasRevenueBusy =
   | 'validate'
   | 'submit'
   | 'template'
   | 'guide'
-  | 'lines'
   | null;
 
 /**
@@ -37,20 +32,16 @@ export type MasRevenueBusy =
  * batch, exactly as the other Cash In uploads do, and opens the standard batch page.
  * Posting is a separate step on that page, and the MAS configuration gates apply there.
  *
- * The review is shown only when the upload cannot create a batch (row issues, no
- * receipts, or a server refusal such as a duplicate receipt).
+ * The review's issues are shown only when the upload cannot create a batch (row
+ * issues, no receipts, or a server refusal such as a duplicate receipt).
  */
 export interface MasRevenueReviewState {
   review: MasRevenueReview | null;
-  lines: MasRevenueLinesPage | null;
-  linesPageNumber: number;
   busy: MasRevenueBusy;
   error: string | null;
   validate: (file: File) => Promise<void>;
   reset: () => void;
-  loadLinesPage: (pageNumber: number) => Promise<void>;
   download: (kind: 'template' | 'guide') => Promise<void>;
-  exportErrors: () => void;
 }
 
 export function useMasRevenueReview(): MasRevenueReviewState {
@@ -60,16 +51,12 @@ export function useMasRevenueReview(): MasRevenueReviewState {
   const [, setBatch] = useBatchQueryData();
 
   const [review, setReview] = useState<MasRevenueReview | null>(null);
-  const [lines, setLines] = useState<MasRevenueLinesPage | null>(null);
-  const [linesPageNumber, setLinesPageNumber] = useState(1);
   const [busy, setBusy] = useState<MasRevenueBusy>(null);
   const [error, setError] = useState<string | null>(null);
 
   /** A new file replaces any earlier result. */
   const reset = () => {
     setReview(null);
-    setLines(null);
-    setLinesPageNumber(1);
     setError(null);
   };
 
@@ -101,35 +88,13 @@ export function useMasRevenueReview(): MasRevenueReviewState {
       const result = await masRevenueApi.preview(file);
       setReview(result);
       if (!result.uploadValid) {
-        // Row issues or no receipts: no batch can be created. Show the issues.
-        setLines(
-          await masRevenueApi.getLines(result.reviewId, 1, MAS_LINES_PAGE_SIZE),
-        );
+        // Row issues or no receipts: no batch can be created.
         return;
       }
       setBusy('submit');
       await createBatchFrom(result);
     } catch (caught) {
       setError(messageOf(caught, 'The workbook could not be uploaded.'));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const loadLinesPage = async (pageNumber: number) => {
-    if (!review) return;
-    setBusy('lines');
-    try {
-      setLines(
-        await masRevenueApi.getLines(
-          review.reviewId,
-          pageNumber,
-          MAS_LINES_PAGE_SIZE,
-        ),
-      );
-      setLinesPageNumber(pageNumber);
-    } catch (caught) {
-      setError(messageOf(caught, 'The receipts could not be loaded.'));
     } finally {
       setBusy(null);
     }
@@ -150,26 +115,13 @@ export function useMasRevenueReview(): MasRevenueReviewState {
     }
   };
 
-  const exportErrors = () => {
-    if (!review?.summary) return;
-    const text = issuesToCsv(review.summary.issues);
-    saveBlob(
-      new Blob([text], { type: 'text/csv;charset=utf-8' }),
-      `MAS-Revenue-upload-errors-${review.fileName.replace(/\.xlsx$/i, '')}.csv`,
-    );
-  };
-
   return {
     review,
-    lines,
-    linesPageNumber,
     busy,
     error,
     validate,
     reset,
-    loadLinesPage,
     download,
-    exportErrors,
   };
 }
 

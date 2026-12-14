@@ -13,11 +13,22 @@ import { BatchDFOStatus } from '@/routes/dashboard/accounts-receivable/batch/-co
 import { BatchResultAlert } from '@/components/batch-result-alert';
 import { cn } from '@/lib/utils';
 import { SettlementProposal } from './settlement-proposal';
+import { UploadValidationErrors } from '@/routes/dashboard/cash-out/batch/-components/upload-validation-errors';
+import { isMasRevenueTarget, useCashInTarget } from './cash-in-target-context';
+import {
+  masResultCounts,
+  masUploadError,
+} from './mas-revenue/mas-revenue-view-model';
 
 export const BatchResult = () => {
   const [batch] = useBatchQueryData();
+  const target = useCashInTarget();
+  // A MAS workbook that cannot create a batch is reported here, as Cash Out does.
+  const mas =
+    !batch && isMasRevenueTarget(target?.target) ? target?.mas : undefined;
+  const uploadError = mas ? masUploadError(mas.review, mas.error) : null;
 
-  const items = useResultItems(batch);
+  const items = useResultItems(batch ?? masResultCounts(mas?.review ?? null));
 
   return (
     <div className='flex-1 space-y-5'>
@@ -39,6 +50,8 @@ export const BatchResult = () => {
           />
         ))}
       </div>
+
+      {uploadError && <UploadValidationErrors error={uploadError} />}
 
       {batch && !!batch.totalUploadedCount && (
         <BatchResultAlert
@@ -123,7 +136,14 @@ export const StatCard = ({ icon, color, total, label }: StatCardProps) => {
   );
 };
 
-const useResultItems = (entries?: TDataBatch | null) => {
+type ResultCounts = Partial<
+  Pick<
+    TDataBatch,
+    'totalUploadedCount' | 'totalFormattedCount' | 'successCount' | 'errorCount'
+  >
+>;
+
+const useResultItems = (entries?: ResultCounts | null) => {
   const defaultTotal = '--';
   return useMemo(
     () => [
