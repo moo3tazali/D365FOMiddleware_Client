@@ -3,6 +3,7 @@ import { API_ROUTES } from '../core/api-routes';
 import { assertUploadCompany } from '@/constants/company';
 import { TEntryProcessorTypes, type TDataBatch } from '@/interfaces/data-batch';
 import { yardInvoiceApi } from './yard-invoice';
+import { masRevenueApi, masUploadRefusal } from './mas-revenue';
 
 /** ShipLink invoice upload is off unless VITE_SHIPLINK_INVOICE_UPLOAD_ENABLED is 'true'. */
 function isShiplinkInvoiceUploadEnabled(): boolean {
@@ -34,6 +35,7 @@ export class CashIn {
     SHIPLINK_DOC: TEntryProcessorTypes.CashInShiplink,
     YARD_DOC: TEntryProcessorTypes.CashInYard,
     CREDIT_NOTE_SETTLEMENT_DOC: TEntryProcessorTypes.CashInCreditNoteSettlement,
+    MAS_REVENUE_DOC: TEntryProcessorTypes.CashInMasRevenue,
   };
 
   constructor() {}
@@ -57,6 +59,11 @@ export class CashIn {
       isShiplinkInvoiceUploadEnabled()
     ) {
       return this._uploadYard(data, 'SHIPLINK');
+    }
+
+    // MAS Revenue files are reviewed first; a valid review becomes the batch.
+    if (Number(type) === this.UPLOAD_TYPES.MAS_REVENUE_DOC) {
+      return this._uploadMasRevenue(data.dataFile, options.uploadProgress);
     }
 
     const apiRoute = await this._getUploadApiRoute(type);
@@ -107,6 +114,30 @@ export class CashIn {
     throw new Error(
       'The Yard review is taking too long. Check the batch list.',
     );
+  }
+
+  /** Reviews a MAS workbook and creates its batch. A refused file throws its row errors. */
+  private async _uploadMasRevenue(
+    file: File,
+    uploadProgress?: (prog: number) => void,
+  ): Promise<UploadResponse> {
+    const review = await masRevenueApi.preview(file, uploadProgress);
+    const refusal = masUploadRefusal(review);
+    if (refusal) throw refusal;
+
+    const { batchId } = await masRevenueApi.submit(review.reviewId, {
+      reviewVersion: review.reviewVersion,
+      payloadHash: review.payloadHash,
+      // One submit per review: repeating it returns the batch it already created.
+      idempotencyKey: `mas-${review.reviewId}`,
+    });
+    if (!batchId) {
+      throw new Error('The batch was not created. Please try again.');
+    }
+    return syncService.fetch<TDataBatch>(
+      API_ROUTES.DATA_MIGRATION.DATA_BATCH.ONE,
+      { params: { batchId } },
+    ) as Promise<UploadResponse>;
   }
 
   private async _getUploadApiRoute(type: number | string) {

@@ -1,3 +1,4 @@
+import type { ErrorRes } from '@/interfaces/api-res';
 import { sync } from '../core/sync';
 import { API_ROUTES } from '../core/api-routes';
 
@@ -97,6 +98,36 @@ export interface MasRevenueBatchRef {
   id: string;
 }
 
+/**
+ * Why a reviewed workbook cannot become a batch, in the shape of the standard upload
+ * validation errors: one entry per file row and column. Null when it can.
+ */
+export function masUploadRefusal(review: MasRevenueReview): ErrorRes | null {
+  if (review.uploadValid) return null;
+
+  const issues = review.summary?.issues ?? [];
+  const validationErrors: Record<string, string[]> = {};
+  for (const issue of issues) {
+    const column = issue.column ? ` · ${issue.column}` : '';
+    const location = `${issue.sourceSheet} row ${issue.sourceRow}${column}`;
+    (validationErrors[location] ??= []).push(issue.message);
+  }
+  if (issues.length === 0) {
+    validationErrors.Upload = ['The file has no receipts.'];
+  }
+
+  const total = review.summary?.issueCount ?? 0;
+  const shown =
+    total > issues.length
+      ? ` Only the first ${issues.length} of ${total} are listed.`
+      : '';
+  return {
+    code: 400,
+    message: `The file was not uploaded.${shown}`,
+    validationErrors,
+  };
+}
+
 export class MasRevenueApi {
   /** Downloads the cash receipts template (Receipts and Revenue Types). */
   public downloadTemplate = () =>
@@ -119,7 +150,7 @@ export class MasRevenueApi {
    * Stage 1: review. The workbook is validated and a snapshot is stored. Nothing is
    * created in D365 and no batch is created.
    */
-  public preview = (file: File) =>
+  public preview = (file: File, onUploadProgress?: (percent: number) => void) =>
     sync.save<MasRevenueReview, FormData | Record<string, unknown>>(
       API_ROUTES.DATA_MIGRATION.CASH.CASH_IN_MAS_REVENUE_PREVIEW,
       {
@@ -127,7 +158,13 @@ export class MasRevenueApi {
         templateVersion: MAS_REVENUE_TEMPLATE_VERSION,
         dataFile: file,
       },
-      { formData: true },
+      {
+        formData: true,
+        onUploadProgress: (event) =>
+          onUploadProgress?.(
+            Math.round((event.loaded * 100) / (event.total || 1)),
+          ),
+      },
     );
 
   public getReview = (reviewId: string) =>

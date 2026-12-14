@@ -11,6 +11,7 @@ import { useMutation } from '@/hooks/use-mutation';
 import { useBatchQueryData } from './use-batch-query-data';
 import { ROUTES } from '@/router';
 import { useParsedPagination } from '@/hooks/use-parsed-pagination';
+import type { ErrorRes } from '@/interfaces/api-res';
 import {
   isMasRevenueTarget,
   useCashInTarget,
@@ -91,28 +92,26 @@ export const useBatchForm = () => {
     mutationFn: cashIn.upload,
     formControl: form.control,
     refetchQueries: [[...dataBatch.getQueryKey('cashIn', defaultPagination)]],
+    // MAS lists why a file was refused under the results, as Cash Out does.
+    onError: (error: ErrorRes) => {
+      if (!isMasRevenueTarget(targetContext?.target)) return;
+      const listed = Object.keys(error.validationErrors ?? {}).length > 0;
+      targetContext?.setUploadError(
+        listed
+          ? error
+          : { ...error, validationErrors: { Upload: [error.message] } },
+      );
+    },
   });
 
   const navigate = useNavigate();
 
-  const isDisabled = useMemo(
-    () =>
-      !!batch ||
-      isPending ||
-      targetContext?.mas.busy === 'validate' ||
-      targetContext?.mas.busy === 'submit',
-    [batch, isPending, targetContext?.mas.busy],
-  );
+  const isDisabled = useMemo(() => !!batch || isPending, [batch, isPending]);
 
   const onSubmit = useCallback(
     (values: FormData) => {
+      targetContext?.setUploadError(null);
       const files = values.dataFile!;
-
-      // MAS Revenue: the same Upload runs the review; the batch is created from the footer.
-      if (isMasRevenueTarget(values.type)) {
-        void targetContext?.mas.validate(files[0]);
-        return;
-      }
 
       const options = {
         data: {
@@ -129,13 +128,17 @@ export const useBatchForm = () => {
         },
       };
 
-      startUpload(options).then((data) => {
-        setBatch(data);
-        navigate({
-          to: ROUTES.DASHBOARD.CASH_IN.BATCH.VIEW,
-          params: { batchId: data.id },
-        });
-      });
+      // A failed upload is reported by the toast and the error handler above.
+      void startUpload(options).then(
+        (data) => {
+          setBatch(data);
+          navigate({
+            to: ROUTES.DASHBOARD.CASH_IN.BATCH.VIEW,
+            params: { batchId: data.id },
+          });
+        },
+        () => undefined,
+      );
     },
     [startUpload, navigate, setBatch, dismissLoading, targetContext],
   );

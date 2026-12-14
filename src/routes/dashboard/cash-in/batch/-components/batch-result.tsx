@@ -13,22 +13,21 @@ import { BatchDFOStatus } from '@/routes/dashboard/accounts-receivable/batch/-co
 import { BatchResultAlert } from '@/components/batch-result-alert';
 import { cn } from '@/lib/utils';
 import { SettlementProposal } from './settlement-proposal';
-import { UploadValidationErrors } from '@/routes/dashboard/cash-out/batch/-components/upload-validation-errors';
-import { isMasRevenueTarget, useCashInTarget } from './cash-in-target-context';
 import {
-  masResultCounts,
-  masUploadError,
-} from './mas-revenue/mas-revenue-view-model';
+  getUploadValidationItems,
+  UploadValidationErrors,
+} from '@/routes/dashboard/cash-out/batch/-components/upload-validation-errors';
+import { useCashInTarget } from './cash-in-target-context';
 
 export const BatchResult = () => {
   const [batch] = useBatchQueryData();
-  const target = useCashInTarget();
-  // A MAS workbook that cannot create a batch is reported here, as Cash Out does.
-  const mas =
-    !batch && isMasRevenueTarget(target?.target) ? target?.mas : undefined;
-  const uploadError = mas ? masUploadError(mas.review, mas.error) : null;
+  // A refused file creates no batch; it is reported here, as Cash Out does.
+  const uploadError = useCashInTarget()?.uploadError;
 
-  const items = useResultItems(batch ?? masResultCounts(mas?.review ?? null));
+  const items = useResultItems(
+    batch,
+    getUploadValidationItems(uploadError).length,
+  );
 
   return (
     <div className='flex-1 space-y-5'>
@@ -51,7 +50,7 @@ export const BatchResult = () => {
         ))}
       </div>
 
-      {uploadError && <UploadValidationErrors error={uploadError} />}
+      {!batch && uploadError && <UploadValidationErrors error={uploadError} />}
 
       {batch && !!batch.totalUploadedCount && (
         <BatchResultAlert
@@ -136,14 +135,7 @@ export const StatCard = ({ icon, color, total, label }: StatCardProps) => {
   );
 };
 
-type ResultCounts = Partial<
-  Pick<
-    TDataBatch,
-    'totalUploadedCount' | 'totalFormattedCount' | 'successCount' | 'errorCount'
-  >
->;
-
-const useResultItems = (entries?: ResultCounts | null) => {
+const useResultItems = (entries?: TDataBatch | null, uploadErrorCount = 0) => {
   const defaultTotal = '--';
   return useMemo(
     () => [
@@ -173,11 +165,15 @@ const useResultItems = (entries?: ResultCounts | null) => {
       },
       {
         label: 'Error Count',
-        total: entries?.errorCount?.toLocaleString('en-US') || defaultTotal,
+        total:
+          (
+            entries?.errorCount ??
+            (uploadErrorCount || undefined)
+          )?.toLocaleString('en-US') || defaultTotal,
         color: 'red' as const,
         icon: <CloudAlert className='size-5 text-red-500 dark:text-red-400' />,
       },
     ],
-    [entries],
+    [entries, uploadErrorCount],
   );
 };

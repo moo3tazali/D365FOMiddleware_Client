@@ -17,8 +17,10 @@ interface ValidationErrorsModalProps {
 interface ParsedError {
   /** Invoice index from API, or null when API returns "Invoice[?]" */
   invoiceIndex: number | null;
-  location: 'Header' | 'Line';
+  location: 'Header' | 'Line' | 'General';
   lineNumber?: number;
+  /** Title of a reason that names no invoice. */
+  label?: string;
   fields: string[];
 }
 
@@ -35,8 +37,7 @@ export const ValidationErrorsModal = ({
         <ResponsiveModalHeader>
           <ResponsiveModalTitle>Validation Failed</ResponsiveModalTitle>
           <ResponsiveModalDescription>
-            The following journal lines need attention before they can be
-            posted:
+            Fix the following before the batch can be posted:
           </ResponsiveModalDescription>
         </ResponsiveModalHeader>
 
@@ -45,9 +46,11 @@ export const ValidationErrorsModal = ({
             <Alert key={index} variant='destructive'>
               <AlertCircleIcon />
               <AlertTitle>
-                {error.location === 'Header'
-                  ? `Invoice ${error.invoiceIndex ?? '?'} Header`
-                  : `Invoice ${error.invoiceIndex ?? '?'}, Line ${error.lineNumber}`}
+                {error.location === 'General'
+                  ? error.label
+                  : error.location === 'Header'
+                    ? `Invoice ${error.invoiceIndex ?? '?'} Header`
+                    : `Invoice ${error.invoiceIndex ?? '?'}, Line ${error.lineNumber}`}
               </AlertTitle>
               <AlertDescription>
                 <ul className='list-disc list-inside space-y-1 mt-2'>
@@ -69,7 +72,7 @@ const HEADER_REGEX = /Invoice\[(\d+|\?)\]\.Header/;
 /** Matches "Invoice[0].Line[1]", "Invoice[?].Line[1]" */
 const LINE_REGEX = /Invoice\[(\d+|\?)\]\.Line\[(\d+)\]/;
 
-function parseValidationErrors(
+export function parseValidationErrors(
   validationErrors: Record<string, string[]>,
 ): ParsedError[] {
   const grouped = new Map<string, ParsedError>();
@@ -112,6 +115,15 @@ function parseValidationErrors(
       const error = grouped.get(mapKey)!;
       const fields = messages.map(formatValidationMessage);
       error.fields.push(...fields);
+    } else {
+      // Reasons that are not about one invoice line (for example MAS journal
+      // checks) are listed as they come, never dropped.
+      grouped.set(key, {
+        invoiceIndex: null,
+        location: 'General',
+        label: key,
+        fields: messages.map(formatValidationMessage),
+      });
     }
   }
 

@@ -25,6 +25,8 @@ import {
   FileUploaderItem,
 } from '@/components/ui/file-upload';
 import { useBatchForm } from '../-hooks/use-batch-form';
+import { useMutation } from '@/hooks/use-mutation';
+import { masRevenueApi } from '@/services/api/mas-revenue';
 import { CompanyFormField } from '@/components/company-form-field';
 import { Progress } from '@/components/ui/progress';
 import {
@@ -40,6 +42,12 @@ export const BatchForm = () => {
   const { form } = useBatchForm();
   const targetContext = useCashInTarget();
   const isMas = isMasRevenueTarget(targetContext?.target);
+  const { mutate: downloadMasTemplate, isPending: isDownloading } = useMutation(
+    {
+      operationName: 'download template',
+      mutationFn: () => masRevenueApi.downloadTemplate(),
+    },
+  );
   const isCreditNoteSettlement =
     String(targetContext?.target ?? form.watch('type') ?? '') ===
     String(TEntryProcessorTypes.CashInCreditNoteSettlement);
@@ -63,6 +71,7 @@ export const BatchForm = () => {
                   onValueChange={(value) => {
                     field.onChange(value);
                     targetContext?.setTarget(value);
+                    targetContext?.setUploadError(null);
                     // The MAS Revenue flow only runs for the MAS company.
                     if (isMasRevenueTarget(value)) {
                       form.setValue('companyId', 'mas', {
@@ -102,8 +111,8 @@ export const BatchForm = () => {
                   value={field.value}
                   onValueChange={(files) => {
                     field.onChange(files);
-                    // A new file invalidates any MAS review of the previous file.
-                    if (isMas) targetContext?.mas.reset();
+                    // The errors listed belong to the previous file.
+                    targetContext?.setUploadError(null);
                   }}
                   dropzoneOptions={{
                     accept: {
@@ -167,8 +176,8 @@ export const BatchForm = () => {
                     type='button'
                     variant='outline'
                     size='sm'
-                    disabled={targetContext?.mas.busy != null}
-                    onClick={() => targetContext?.mas.download('template')}
+                    disabled={isDownloading}
+                    onClick={() => downloadMasTemplate(undefined)}
                   >
                     Download Upload Template
                   </Button>

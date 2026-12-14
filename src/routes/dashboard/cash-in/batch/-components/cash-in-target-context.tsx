@@ -1,18 +1,17 @@
 import { createContext, useContext } from 'react';
 
+import type { ErrorRes } from '@/interfaces/api-res';
 import { TEntryProcessorTypes } from '@/interfaces/data-batch';
 
-import type { MasRevenueReviewState } from './mas-revenue/use-mas-revenue-review';
-
 /**
- * The Target Service chosen on the new-batch page. The standard uploader and footer
- * use it to run the MAS Revenue review for the MAS target. Other targets are unaffected.
+ * What the new-batch page shares between the upload form and the results: the chosen
+ * Target Service and why a MAS Revenue file was refused.
  */
 export interface CashInTargetState {
   target: string;
   setTarget: (value: string) => void;
-  /** MAS Revenue review state, used only when the MAS target is selected. */
-  mas: MasRevenueReviewState;
+  uploadError: ErrorRes | null;
+  setUploadError: (error: ErrorRes | null) => void;
 }
 
 export const CashInTargetContext = createContext<CashInTargetState | null>(

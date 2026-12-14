@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeValidationField } from './validation-errors-modal';
+import {
+  describeValidationField,
+  parseValidationErrors,
+} from './validation-errors-modal';
 
 describe('describeValidationField', () => {
   it('explains a missing vendor group in business terms', () => {
@@ -13,5 +16,21 @@ describe('describeValidationField', () => {
     expect(describeValidationField('customLineApiBody.currency')).toBe(
       'customLineApiBody.currency',
     );
+  });
+});
+
+describe('parseValidationErrors', () => {
+  it('keeps a reason that names no invoice line', () => {
+    const reason =
+      'journal name "GL Journal" has "Amounts include sales tax" on';
+
+    expect(parseValidationErrors({ 'Validation 1': [reason] })).toEqual([
+      {
+        invoiceIndex: null,
+        location: 'General',
+        label: 'Validation 1',
+        fields: [reason],
+      },
+    ]);
   });
 });
